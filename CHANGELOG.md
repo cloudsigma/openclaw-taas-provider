@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.6
+
+- Serve `events.replay` from the provider: a bounded (2000 events, 120 s) buffer of control-UI-visible agent events, replayed per run from client-supplied `cursors` (`runId -> last seen seq`), because OpenClaw sequences agent events per run.
+- Never buffer events published without a session key, so replay cannot expose hidden runs.
+- Report `truncated` with `truncatedRunIds` when retained history no longer covers a cursor, and ask legacy single-checkpoint (`lastEventSeq`) clients to reconcile instead of guessing.
+- Own the agent event subscription through a plugin service so Gateway shutdown releases the listener and clears the buffer.
 ## 0.2.5
 
 - Correct the runtime `X-OpenClaw-Plugin-Version` header and correlation metadata to report `0.2.5` instead of the stale `0.2.3` value found during the Snowcrash/Rufus fleet canary.
