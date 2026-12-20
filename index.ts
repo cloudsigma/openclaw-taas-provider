@@ -15,10 +15,11 @@ import {
   buildCloudsigmaProvider,
   buildCloudsigmaProviderWithDiscovery,
 } from "./provider-catalog.js";
+import { registerEventReplay } from "./event-replay.js";
 import { buildCloudsigmaRealtimeVoiceProvider } from "./realtime-voice.js";
 
 const PROVIDER_ID = "cloudsigma";
-const PLUGIN_VERSION = "0.2.5";
+const PLUGIN_VERSION = "0.2.6";
 const CORRELATION_SCHEMA_VERSION = "2026-08-29";
 const CORRELATION_SOURCE = "@cloudsigma/openclaw-taas-provider";
 const IDENTITY_LIMIT = 200;
@@ -579,6 +580,7 @@ const plugin: OpenClawPluginDefinition & { __test__?: Record<string, unknown> } 
     registerTraceSessionBridgeHook(api);
     warnOnLegacyAffinityCoexistence(api);
     registerAutorouterGatewayMethods(api);
+    registerEventReplay(api);
     api.registerRealtimeVoiceProvider(buildCloudsigmaRealtimeVoiceProvider());
   },
   __test__: {
