@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+- Translate OpenClaw Speed decisions for eligible CloudSigma Chat requests in both stream wrappers.
+- Check each authenticated model offer before requesting Fast. Preserve existing session affinity, reasoning and explicit API controls.
+- Add session-specific Fast review and consent RPCs for Studio, plus a per-model operator opt-in. Stored preferences alone cannot activate premium billing.
+
 ## 0.2.6
 
 - Serve `events.replay` from the provider: a bounded (2000 events, 120 s) buffer of control-UI-visible agent events, replayed per run from client-supplied `cursors` (`runId -> last seen seq`), because OpenClaw sequences agent events per run.

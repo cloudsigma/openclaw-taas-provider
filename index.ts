@@ -15,11 +15,12 @@ import {
   buildCloudsigmaProvider,
   buildCloudsigmaProviderWithDiscovery,
 } from "./provider-catalog.js";
+import { applyChatSpeed, registerFastMode } from "./fast-mode.js";
 import { registerEventReplay } from "./event-replay.js";
 import { buildCloudsigmaRealtimeVoiceProvider } from "./realtime-voice.js";
 
 const PROVIDER_ID = "cloudsigma";
-const PLUGIN_VERSION = "0.2.6";
+const PLUGIN_VERSION = "0.3.0";
 const CORRELATION_SCHEMA_VERSION = "2026-08-29";
 const CORRELATION_SOURCE = "@cloudsigma/openclaw-taas-provider";
 const IDENTITY_LIMIT = 200;
@@ -407,17 +408,21 @@ function wrapCloudsigmaStreamFn(ctx: ProviderWrapStreamFnContext) {
         // later resolution still requires an exact validated trace/span match.
         if (!directOptionsSessionId && !wrapperSessionId && traceKey) await Promise.resolve();
         const sessionId = resolveSessionId();
-        if (!sessionId) return previousOnPayload ? previousOnPayload(payload, payloadModel) : payload;
-        const correlation = buildCorrelationMetadata({
-          sessionId,
-          agentId: agentIdFromSession(sessionId),
-          provider: ctx.provider,
-          modelId: modelIdFromContext(ctx),
-        });
-        const patched = asRecord(payload)
-          ? patchPayloadMetadata(asRecord(payload)!, sessionId, correlation)
+        const original = asRecord(payload);
+        const patched = sessionId && original
+          ? patchPayloadMetadata(original, sessionId, buildCorrelationMetadata({
+              sessionId,
+              agentId: agentIdFromSession(sessionId),
+              provider: ctx.provider,
+              modelId: modelIdFromContext(ctx),
+            }))
           : payload;
-        return previousOnPayload ? previousOnPayload(patched, payloadModel) : patched;
+        const result = previousOnPayload ? await previousOnPayload(patched, payloadModel) : patched;
+        const runtime = ctx as ProviderWrapStreamFnContext & { modelParams?: JsonRecord; fallbackActive?: boolean };
+        return applyChatSpeed(result ?? patched, {
+          model, sessionId, options: optionRecord, extraParams: ctx.extraParams,
+          modelParams: runtime.modelParams, fallbackActive: runtime.fallbackActive,
+        });
       },
       onResponse: async (response, responseModel) => {
         const sessionId = resolveSessionId();
@@ -580,6 +585,7 @@ const plugin: OpenClawPluginDefinition & { __test__?: Record<string, unknown> } 
     registerTraceSessionBridgeHook(api);
     warnOnLegacyAffinityCoexistence(api);
     registerAutorouterGatewayMethods(api);
+    registerFastMode(api);
     registerEventReplay(api);
     api.registerRealtimeVoiceProvider(buildCloudsigmaRealtimeVoiceProvider());
   },
