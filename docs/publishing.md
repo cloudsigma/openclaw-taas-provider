@@ -30,7 +30,7 @@ npx -y clawhub@0.21.0 package publish . \
   --owner cloudsigma \
   --name @cloudsigma/openclaw-taas-provider \
   --display-name "CloudSigma AI Mission Control" \
-  --version 0.3.0 \
+  --version 0.3.1 \
   --tags latest \
   --source-repo cloudsigma/openclaw-taas-provider \
   --source-ref main \

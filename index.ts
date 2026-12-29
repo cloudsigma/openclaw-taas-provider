@@ -15,12 +15,12 @@ import {
   buildCloudsigmaProvider,
   buildCloudsigmaProviderWithDiscovery,
 } from "./provider-catalog.js";
-import { applyChatSpeed, registerFastMode } from "./fast-mode.js";
+import { chatDeliveryGuard, isCloudsigmaChat, registerFastMode } from "./fast-mode.js";
 import { registerEventReplay } from "./event-replay.js";
 import { buildCloudsigmaRealtimeVoiceProvider } from "./realtime-voice.js";
 
 const PROVIDER_ID = "cloudsigma";
-const PLUGIN_VERSION = "0.3.0";
+const PLUGIN_VERSION = "0.3.1";
 const CORRELATION_SCHEMA_VERSION = "2026-08-29";
 const CORRELATION_SOURCE = "@cloudsigma/openclaw-taas-provider";
 const IDENTITY_LIMIT = 200;
@@ -381,7 +381,8 @@ function wrapCloudsigmaStreamFn(ctx: ProviderWrapStreamFnContext) {
     const initialSessionId = resolveSessionId();
     const algorithm = initialSessionId ? getAutorouterAlgorithm(initialSessionId) : undefined;
 
-    return inner(model, context, {
+    const delivery = isCloudsigmaChat(model) ? chatDeliveryGuard() : undefined;
+    const stream = inner(model, context, {
       ...options,
       ...(algorithm
         ? {
@@ -419,17 +420,20 @@ function wrapCloudsigmaStreamFn(ctx: ProviderWrapStreamFnContext) {
           : payload;
         const result = previousOnPayload ? await previousOnPayload(patched, payloadModel) : patched;
         const runtime = ctx as ProviderWrapStreamFnContext & { modelParams?: JsonRecord; fallbackActive?: boolean };
-        return applyChatSpeed(result ?? patched, {
+        if (!delivery) return result ?? patched;
+        return delivery.prepare(result ?? patched, {
           model, sessionId, options: optionRecord, extraParams: ctx.extraParams,
           modelParams: runtime.modelParams, fallbackActive: runtime.fallbackActive,
         });
       },
       onResponse: async (response, responseModel) => {
+        delivery?.response(response.status);
         const sessionId = resolveSessionId();
         if (sessionId) captureAutorouterResponse(sessionId, response?.headers);
         if (previousOnResponse) await previousOnResponse(response, responseModel);
       },
     });
+    return delivery ? delivery.observe(stream) : stream;
   } as typeof inner;
 }
 

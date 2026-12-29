@@ -24,7 +24,7 @@ CloudSigma AI Mission Control is the first-class OpenClaw provider for CloudSigm
 
 ## Same-model Fast
 
-Version 0.3.0 can translate an OpenClaw Speed decision on CloudSigma Chat
+Version 0.3.1 can translate an OpenClaw Speed decision on CloudSigma Chat
 Completions. Installing the update alone leaves saved preferences unapproved.
 Fast can cost **2×** for confirmed delivery. A Standard fallback costs **1×**.
 A successful request or a Priority instruction alone cannot confirm delivery.
@@ -53,6 +53,15 @@ time of the call. Off and unresolved Auto add no selector. On hosts without
 a session identity or a matching approval, select Standard or review the
 offer in a supported session. An unavailable offer after approval stops
 the send. Choose Off before sending at Standard rates.
+
+On OpenClaw 2026.12.18, a failed Fast eligibility check ends that turn.
+If a Fast request may have reached TaaS and the connection fails, the
+provider reports uncertain delivery and stops automatic resubmission.
+Check the original request and its usage before sending a new message.
+The host may still handle explicit client rejections through its usual
+policy. Earlier hosts may not recognize these terminal errors. This
+protection applies to the current turn and does not deduplicate new
+submissions across clients or gateway restarts.
 
 An explicit wire tier or a `:fast` alias keeps its existing API meaning.
 Switch back to the base model to leave a Fast alias. Avoid combining
