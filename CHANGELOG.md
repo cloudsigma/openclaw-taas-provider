@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1
+
+- Stop automatic resubmission after ambiguous Fast Chat failures on OpenClaw 2026.12.18, including loss before the first text delta.
+- Stop the current turn when Fast approval or authenticated discovery fails. Preserve independent user turns, tools, cancellations and Standard requests.
+
 ## 0.3.0
 
 - Translate OpenClaw Speed decisions for eligible CloudSigma Chat requests in both stream wrappers.

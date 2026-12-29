@@ -1,5 +1,5 @@
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
-import type { OpenClawPluginApi } from "openclaw/plugin-sdk/core";
+import type { OpenClawPluginApi, ProviderWrapStreamFnContext } from "openclaw/plugin-sdk/core";
 import { readProviderJsonObjectResponse } from "openclaw/plugin-sdk/provider-http";
 import { fetchWithSsrFGuard, ssrfPolicyFromHttpBaseUrlAllowedHostname } from "openclaw/plugin-sdk/ssrf-runtime";
 import { CLOUDSIGMA_BASE_URL } from "./models.js";
@@ -126,8 +126,82 @@ function param(params: RecordValue, name: string, alias: string) {
   return Object.hasOwn(params, name) ? params[name] : params[alias];
 }
 
+type ChatModel = { id: string; baseUrl?: string; api?: string; provider?: string; headers?: Record<string, string> };
+
+export function isCloudsigmaChat(model: ChatModel): boolean {
+  return model.api === "openai-completions" &&
+    ["cloudsigma", "cloudsigma-taas"].includes(model.provider ?? "") &&
+    model.baseUrl?.replace(/\/$/, "") === CLOUDSIGMA_BASE_URL;
+}
+
+type Stream = Awaited<ReturnType<NonNullable<ProviderWrapStreamFnContext["streamFn"]>>>;
+type Message = Awaited<ReturnType<Stream["result"]>>;
+
+// One guard per invocation. A tool continuation, child or new user message
+// gets its own guard even when the prompt and session are identical.
+export function chatDeliveryGuard() {
+  let refused = false;
+  let fast = false;
+  let status: number | undefined;
+
+  function terminal(message: Message): Message {
+    if (message.stopReason !== "error") return message;
+    if (refused) {
+      // A local policy refusal is final for this turn. Re-running discovery
+      // could otherwise turn a withdrawn approval into a new request.
+      return {
+        ...message,
+        errorCode: "cloudsigma_fast_preflight",
+        diagnostics: [...(message.diagnostics ?? []), {
+          type: "provider_refusal", timestamp: Date.now(), details: { source: "cloudsigma_fast_preflight" },
+        }],
+      };
+    }
+    if (!fast) return message;
+    // Leave explicit client rejections to the host. A timeout, conflict or
+    // server error can arrive after dispatch, even before the first delta.
+    if (status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 409) return message;
+    return {
+      ...message,
+      errorCode: "PROVIDER_POST_DISPATCH_AMBIGUITY",
+      errorMessage: "CloudSigma Fast delivery is uncertain. Check the original request before sending again.",
+    };
+  }
+
+  function wrap(source: Stream): Stream {
+    if (!source?.[Symbol.asyncIterator]) return source;
+    return {
+      async *[Symbol.asyncIterator]() {
+        for await (const event of source) {
+          yield event.type === "error" ? { ...event, error: terminal(event.error) } : event;
+        }
+      },
+      result: async () => terminal(await source.result()),
+    };
+  }
+
+  return {
+    async prepare(payload: unknown, args: Parameters<typeof applyChatSpeed>[1]) {
+      try {
+        const result = await applyChatSpeed(payload, args);
+        const body = record(result);
+        fast = body?.service_tier === "fast" || body?.service_tier === "priority" ||
+          body?.fastMode === true || body?.fast_mode === true || args.model.id.toLowerCase().endsWith(":fast");
+        return result;
+      } catch (error) {
+        refused = true;
+        throw error;
+      }
+    },
+    response(code: number) { status = code; },
+    observe(source: Stream | Promise<Stream>): Stream | Promise<Stream> {
+      return source instanceof Promise ? source.then(wrap) : wrap(source);
+    },
+  };
+}
+
 export async function applyChatSpeed(payload: unknown, args: {
-  model: { id: string; baseUrl?: string; api?: string; provider?: string; headers?: Record<string, string> };
+  model: ChatModel;
   sessionId?: string;
   options?: RecordValue;
   extraParams?: RecordValue;
@@ -136,9 +210,7 @@ export async function applyChatSpeed(payload: unknown, args: {
 }) {
   const body = record(payload);
   const { model, options, sessionId, extraParams, modelParams } = args;
-  if (!body || model.api !== "openai-completions" ||
-      !["cloudsigma", "cloudsigma-taas"].includes(model.provider ?? "") ||
-      model.baseUrl?.replace(/\/$/, "") !== CLOUDSIGMA_BASE_URL) return payload;
+  if (!body || !isCloudsigmaChat(model)) return payload;
 
   // OpenClaw canonicalizes aliases at the effective layer. Resolve each
   // pair there first so a timed Auto decision masks any static default.

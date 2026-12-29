@@ -154,3 +154,94 @@ it("keeps Codex priority and Messages speed distinct from Chat offers and capaci
   expect(offersFast(row(model, offer, messages), model, messages)).toBe(false);
   expect(offersFast(row(model, { ...offer, field: "speed" }, messages), model, messages)).toBe(true);
 });
+
+// Simulate the OpenAI transport's two ways of consuming a terminal error.
+// Discovery failures are reported on the stream, just like HTTP failures.
+describe.each(["wrapStreamFn", "wrapSimpleCompletionStreamFn"])("%s delivery", hook => {
+  async function fixture() {
+    const { provider, approve } = setup();
+    await approve();
+    const sends: any[] = [];
+    const response = vi.fn();
+    const target = { id: model, api: "openai-completions", provider: "cloudsigma", baseUrl: CLOUDSIGMA_BASE_URL };
+    const run = async ({ status, stopReason = "error", body = {}, session = sessionId, promised = false,
+      modelId = model, content = [] }: {
+      status?: number; stopReason?: string; body?: object; session?: string; promised?: boolean;
+      modelId?: string; content?: object[];
+    } = {}) => {
+      const original = { stopReason, content, errorMessage: "connection lost", errorCode: "ECONNRESET",
+        usage: { input: 7 }, diagnostics: [{ type: "original" }] };
+      const streamFn = (m: any, _: unknown, options: any) => {
+        const result = (async () => {
+          try {
+            sends.push(await options.onPayload({ model: m.id, ...body }, m));
+            if (status) await options.onResponse({ status, headers: {} }, m);
+          } catch (error) {
+            return { ...original, errorMessage: (error as Error).message };
+          }
+          return original;
+        })();
+        const source = {
+          result: () => result,
+          async *[Symbol.asyncIterator]() {
+            yield { type: "start" };
+            yield { type: "error", reason: stopReason, error: await result };
+          },
+        };
+        return promised ? Promise.resolve(source) : source;
+      };
+      const wrapped = provider[hook]({ provider: "cloudsigma", modelId, extraParams: { fastMode: true }, streamFn });
+      const output = await wrapped({ ...target, id: modelId }, {}, { apiKey: "test-only", sessionId: session, onResponse: response });
+      const events = [];
+      for await (const event of output) events.push(event);
+      expect(events.map(e => e.type)).toEqual(["start", "error"]);
+      const result = await output.result();
+      expect(events[1].error.errorCode).toEqual(result.errorCode);
+      expect(result.usage).toBe(original.usage);
+      expect(result.content).toBe(content);
+      return { original, result };
+    };
+    return { sends, run, response };
+  }
+
+  it("ends ambiguous Fast attempts before or after headers, without suppressing new calls", async () => {
+    const { run, sends, response } = await fixture();
+    for (const status of [undefined, 200, 408, 409, 503]) {
+      const { result } = await run({ status, promised: status !== undefined,
+        content: status === 200 ? [{ type: "text", text: "partial" }] : [] });
+      expect(result).toMatchObject({ stopReason: "error", errorCode: "PROVIDER_POST_DISPATCH_AMBIGUITY" });
+      expect(result.errorMessage).toContain("uncertain");
+    }
+    expect(response).toHaveBeenCalledTimes(4);
+    expect(sends.map(s => s.service_tier)).toEqual(Array(5).fill("fast"));
+  });
+
+  it("uses the final wire selector for explicit Fast, priority and aliases", async () => {
+    const { run } = await fixture();
+    for (const body of [{ service_tier: "fast" }, { service_tier: "priority" }, { fast_mode: true }, { fastMode: true }]) {
+      expect((await run({ body })).result.errorCode).toBe("PROVIDER_POST_DISPATCH_AMBIGUITY");
+    }
+    expect((await run({ modelId: model + ":fast" })).result.errorCode).toBe("PROVIDER_POST_DISPATCH_AMBIGUITY");
+  });
+
+  it("retains Standard, child, cancellation and explicit client rejection errors", async () => {
+    const { run } = await fixture();
+    for (const test of [{ body: { service_tier: "default" } }, { session: "separate-child" },
+      { status: 400 }, { status: 401 }, { status: 429 }, { stopReason: "aborted" }]) {
+      const { original, result } = await run(test);
+      expect(result).toBe(original);
+    }
+  });
+
+  it("marks a withdrawn offer as a local refusal and leaves the next turn independent", async () => {
+    const { run, sends } = await fixture();
+    fetchOffer.mockResolvedValueOnce(reply(row(model, { ...offer, available: false })));
+    const { result } = await run();
+    expect(result).toMatchObject({ errorCode: "cloudsigma_fast_preflight",
+      diagnostics: [{ type: "original" }, { type: "provider_refusal", details: { source: "cloudsigma_fast_preflight" } }] });
+    expect(result.errorMessage).toContain("unavailable");
+    expect(sends).toHaveLength(0);
+    await run();
+    expect(sends).toHaveLength(1);
+  });
+});
