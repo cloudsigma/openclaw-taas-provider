@@ -20,7 +20,7 @@ import { registerEventReplay } from "./event-replay.js";
 import { buildCloudsigmaRealtimeVoiceProvider } from "./realtime-voice.js";
 
 const PROVIDER_ID = "cloudsigma";
-const PLUGIN_VERSION = "0.3.1";
+const PLUGIN_VERSION = "0.3.2";
 const CORRELATION_SCHEMA_VERSION = "2026-08-29";
 const CORRELATION_SOURCE = "@cloudsigma/openclaw-taas-provider";
 const IDENTITY_LIMIT = 200;

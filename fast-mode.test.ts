@@ -224,6 +224,32 @@ describe.each(["wrapStreamFn", "wrapSimpleCompletionStreamFn"])("%s delivery", h
     expect((await run({ modelId: model + ":fast" })).result.errorCode).toBe("PROVIDER_POST_DISPATCH_AMBIGUITY");
   });
 
+  it.each([
+    { service_tier: "FaSt" },
+    { service_tier: " PRIORITY " },
+    { service_tier: "\u0085Fast\u001c" },
+    { model: model + ":fast" },
+    { model: model + ":FAST  ", service_tier: " Priority " },
+  ])("protects the final Chat body after extra_body overrides %j", async (body) => {
+    const { run, sends } = await fixture();
+    // No session approval for this child. Only the caller's explicit
+    // selector can request Fast, and the guard must leave it unchanged.
+    const { result } = await run({ body, session: "separate-child" });
+    expect(result.errorCode).toBe("PROVIDER_POST_DISPATCH_AMBIGUITY");
+    expect(sends).toHaveLength(1);
+    expect(sends[0]).toMatchObject(body);
+    if (!("service_tier" in body)) expect(sends[0]).not.toHaveProperty("service_tier");
+  });
+
+  it("leaves ordinary explicit controls and nested metadata alone", async () => {
+    const { run } = await fixture();
+    for (const body of [{ service_tier: " Default " }, { service_tier: "ultrafast" },
+      { model: model + ":fast-other" }, { metadata: { service_tier: "fast" } }]) {
+      const { result, original } = await run({ body, session: "separate-child" });
+      expect(result).toBe(original);
+    }
+  });
+
   it("retains Standard, child, cancellation and explicit client rejection errors", async () => {
     const { run } = await fixture();
     for (const test of [{ body: { service_tier: "default" } }, { session: "separate-child" },

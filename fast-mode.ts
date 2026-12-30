@@ -137,6 +137,12 @@ export function isCloudsigmaChat(model: ChatModel): boolean {
 type Stream = Awaited<ReturnType<NonNullable<ProviderWrapStreamFnContext["streamFn"]>>>;
 type Message = Awaited<ReturnType<Stream["result"]>>;
 
+// TaaS strips whitespace and compares tiers and suffixes case-insensitively.
+// Python also strips these control characters. Only normalize for retry safety.
+function retrySelector(value: unknown): string {
+  return typeof value === "string" ? value.replace(/[\u001c-\u001f\u0085]/gu, " ").trim().toLowerCase() : "";
+}
+
 // One guard per invocation. A tool continuation, child or new user message
 // gets its own guard even when the prompt and session are identical.
 export function chatDeliveryGuard() {
@@ -185,8 +191,10 @@ export function chatDeliveryGuard() {
       try {
         const result = await applyChatSpeed(payload, args);
         const body = record(result);
-        fast = body?.service_tier === "fast" || body?.service_tier === "priority" ||
-          body?.fastMode === true || body?.fast_mode === true || args.model.id.toLowerCase().endsWith(":fast");
+        // extra_body or a payload callback can supply the alias at the last step.
+        const tier = retrySelector(body?.service_tier);
+        fast = tier === "fast" || tier === "priority" || body?.fastMode === true || body?.fast_mode === true ||
+          retrySelector(body?.model ?? args.model.id).endsWith(":fast");
         return result;
       } catch (error) {
         refused = true;

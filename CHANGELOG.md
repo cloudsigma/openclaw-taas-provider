@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+
+- Prevent automatic retries after uncertain delivery when Chat requests use mixed-case or padded Fast tiers, or supply a Fast alias in the final payload. Preserve the original request and approval checks.
+
 ## 0.3.1
 
 - Stop automatic resubmission after ambiguous Fast Chat failures on OpenClaw 2026.12.18, including loss before the first text delta.
